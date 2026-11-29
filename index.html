@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>양구 몬스터 서바이버즈 (프로토타입)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- HUD (In-Game) -->
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="xp-bar-wrap">
+          <div id="xp-bar-fill"></div>
+          <span id="level-text">LV. 1</span>
+        </div>
+        <div class="hud-stats">
+          <div class="stat-pill" id="timer-text">00:00 / 02:00</div>
+          <div class="stat-pill" id="kill-text">처치: 0</div>
+          <div class="stat-pill" id="stage-text">한반도섬</div>
+        </div>
+      </div>
+
+      <!-- Party Bar (Pokemon style 6 slots) -->
+      <div class="party-bar" id="party-bar"></div>
+
+      <!-- Boss HP Bar -->
+      <div id="boss-hud" class="hidden">
+        <div class="boss-name" id="boss-name">거대 매연 괴수</div>
+        <div class="boss-hp-wrap">
+          <div id="boss-hp-fill"></div>
+        </div>
+      </div>
+
+      <!-- Toast notification -->
+      <div id="toast-banner" class="hidden"></div>
+
+      <!-- Virtual Joystick for Mobile/Touch -->
+      <div id="joystick-zone" class="hidden">
+        <div id="joystick-base">
+          <div id="joystick-stick"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Start / Starter Selection Screen -->
+    <div id="start-screen" class="overlay">
+      <div class="modal-card start-card">
+        <div class="badge">강원특별자치도 양구군 홍보 게임 프로토타입</div>
+        <h1>양구 몬스터 서바이버즈</h1>
+        <p class="subtitle">
+          양구의 명소를 지키고 야생 몬스터를 포획해 진화시키세요!<br />
+          <strong>2분 생존 &amp; 보스 처치</strong> 시 <span class="highlight">양구사랑상품권(예시)</span> 쿠폰이 발급됩니다.
+        </p>
+
+        <div class="section-title">함께할 첫 번째 양구 파트너를 선택하세요</div>
+        <div id="starter-grid" class="starter-grid"></div>
+
+        <div class="controls-hint">
+          <span>이동: WASD / 방향키 / 화면 드래그</span>
+          <span>공격: 파티 몬스터가 자동으로 공격 &amp; 포획!</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Level Up Modal -->
+    <div id="levelup-screen" class="overlay hidden">
+      <div class="modal-card">
+        <h2>레벨 업!</h2>
+        <p class="subtitle">강화할 양구 특산 버프 또는 스킬을 선택하세요</p>
+        <div id="upgrade-grid" class="upgrade-grid"></div>
+      </div>
+    </div>
+
+    <!-- Victory / Gift Certificate Modal -->
+    <div id="victory-screen" class="overlay hidden">
+      <div class="modal-card victory-card">
+        <div class="badge success">미션 클리어!</div>
+        <h2>양구 한반도섬 수호 성공!</h2>
+        <p class="subtitle">
+          축하합니다! 양구의 청정 자연을 지켜냈습니다.<br />
+          관광객 클리어 보상으로 아래 상품권 교환 쿠폰이 발급되었습니다.
+        </p>
+        <div class="coupon-box">
+          <div class="coupon-header">양구사랑상품권 5,000원 교환권 (시연용)</div>
+          <div class="coupon-code" id="coupon-code">YG-2026-XXXX</div>
+          <div class="coupon-meta" id="victory-stats"></div>
+          <div class="coupon-note">
+            ※ 실제 군청 배포 시 GPS 양구 관내 인증 및 1인 1회 본인인증 후 사용 가능합니다.
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="btn-restart-win" class="btn-primary">다시 플레이</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Over Modal -->
+    <div id="gameover-screen" class="overlay hidden">
+      <div class="modal-card gameover-card">
+        <div class="badge danger">아쉽네요!</div>
+        <h2>파티가 지쳐버렸습니다</h2>
+        <p class="subtitle" id="gameover-stats"></p>
+        <div class="btn-row">
+          <button id="btn-restart-lose" class="btn-primary">다시 도전하기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="src/data.js"></script>
+  <script src="src/game.js"></script>
+</body>
+</html>
