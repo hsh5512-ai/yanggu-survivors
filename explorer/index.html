@@ -124,7 +124,8 @@ const $ = id=>document.getElementById(id);
 function persist(){localStorage.setItem('yg_save',JSON.stringify(save));}
 function renderBook(){ $('stampBook').innerHTML = '<p><b>내 스탬프</b></p>'+(MISSIONS.map(m=>`<span style="opacity:${save.stamps.includes(m.id)?1:.2}">${m.icon}</span>`).join('')); }
 renderBook();
-$('key').value = localStorage.getItem('yg_key')||'';
+const DEFAULT_KEY='9ba9f0490a914c8fe91df701887272d0';
+$('key').value = DEFAULT_KEY;
 
 function toast(msg, ms=2200){const t=$('toast');t.textContent=msg;t.classList.remove('hidden');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.add('hidden'),ms);}
 function modal(html){state.busy=true;$('modalCard').innerHTML=html;$('modal').classList.remove('hidden');}
