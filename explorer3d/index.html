@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>양구 동네 탐험대 3D</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;font-family:'Pretendard','Malgun Gothic',sans-serif;background:#8fd0ff;color:#fff;touch-action:none}
+.hidden{display:none!important}
+canvas#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+#hud{position:absolute;top:8px;left:8px;right:8px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none;z-index:5}
+.pill{background:#000a;border-radius:20px;padding:5px 11px;font-size:14px;font-weight:700}
+#bar{width:90px;height:12px;background:#0008;border-radius:8px;overflow:hidden;display:inline-block;vertical-align:middle}
+#bar i{display:block;height:100%;width:100%;background:#3bd16f}
+#mission{flex:1 1 100%;background:#ffd23fee;color:#3a2a00;border-radius:14px;padding:7px 12px;font-weight:800;font-size:15px}
+#mission small{display:block;font-weight:600;opacity:.8}
+#arrowWrap{position:absolute;top:104px;left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;z-index:5}
+#arrow{font-size:44px;display:inline-block;text-shadow:0 2px 6px #000}
+#dist{display:block;margin-top:-4px}
+#mini{position:absolute;right:8px;top:104px;width:130px;height:130px;border:3px solid #fff;border-radius:14px;z-index:5;background:#234}
+#side{position:absolute;right:8px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:6}
+#side button{width:56px;height:56px;border-radius:50%;border:0;font-size:26px;background:#fffd;box-shadow:0 2px 6px #0006;padding:0}
+#side button.on{background:#3bd16f}
+#joy{position:absolute;left:18px;bottom:22px;width:150px;height:150px;border-radius:50%;background:#fff3;border:3px solid #fff8;z-index:6;touch-action:none}
+#stick{position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;background:#fffd;box-shadow:0 2px 8px #0007;pointer-events:none}
+.overlay{position:absolute;inset:0;z-index:20;background:#000c;display:flex;align-items:center;justify-content:center;padding:14px;overflow:auto;color:#123}
+.card{background:#fff;border-radius:20px;padding:20px;max-width:480px;width:100%}
+.card h1,.card h2{margin:0 0 8px}.card p{margin:6px 0;line-height:1.5}
+.card button{font:inherit;font-weight:800;border:0;border-radius:14px;padding:12px;background:#eaf6ee;width:100%;margin:6px 0;text-align:left;color:#123}
+.card button.go{background:#ff6b3d;color:#fff;text-align:center;font-size:20px}
+.note{font-size:12px;color:#567}
+#toast{position:absolute;top:150px;left:50%;transform:translateX(-50%);z-index:30;background:#000d;padding:10px 16px;border-radius:14px;font-weight:800;max-width:90%;text-align:center}
+.stamps span{font-size:28px;margin-right:4px}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud" class="hidden">
+  <span class="pill" id="coins">🪙 0</span><span class="pill" id="stars">⭐ 0</span>
+  <span class="pill">💪 <span id="bar"><i></i></span></span><span class="pill" id="timer">⏱ 0:00</span>
+  <div id="mission"></div>
+</div>
+<div id="arrowWrap" class="hidden"><span id="arrow">⬆️</span><span id="dist" class="pill"></span></div>
+<canvas id="mini" width="260" height="260" class="hidden"></canvas>
+<div id="joy" class="hidden"><div id="stick"></div></div>
+<div id="side" class="hidden">
+  <button id="bMode">🚶</button><button id="bView">👀</button><button id="bMap" class="on">🗺</button><button id="bHint" class="on">🧭</button><button id="bReal">📍</button>
+</div>
+
+<div id="start" class="overlay">
+  <div class="card">
+    <h1>🧭 양구 동네 탐험대 3D</h1>
+    <p>조이스틱으로 <b>부드럽게</b> 걸어 다니며 양구읍을 탐험해요! 왼쪽 조이스틱 = 이동, 화면 드래그 = 둘러보기.</p>
+    <p class="note">실제 양구읍 지도(OpenStreetMap)를 인터넷에서 불러와요. 처음에는 10~30초 걸릴 수 있어요.</p>
+    <button class="go" id="startBtn">탐험 시작!</button>
+    <p id="status"></p>
+    <div class="stamps" id="stampBook"></div>
+  </div>
+</div>
+<div id="modal" class="overlay hidden"><div class="card" id="modalCard"></div></div>
+<div id="toast" class="hidden"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+
+const $=id=>document.getElementById(id);
+// ===== 좌표 =====
+const LAT0=38.1055, LNG0=127.9896, KZ=111320, KX=111320*Math.cos(LAT0*Math.PI/180);
+const BBOX=[38.093,127.975,38.118,128.005]; // S,W,N,E
+const proj=(lat,lon)=>[(lon-LNG0)*KX, -(lat-LAT0)*KZ];
+const unproj=(x,z)=>[LAT0-z/KZ, LNG0+x/KX];
+const rnd=(seed)=>{let s=Math.sin(seed*12.9898)*43758.5453;return s-Math.floor(s);};
+
+// ===== 게임 데이터 =====
+const KEYS=[['군청','🏛️'],['터미널','🚌'],['시장','🍎'],['우체국','📮'],['초등학교','🏫'],['도서관','📚'],['미술관','🎨'],['보건소','🏥'],['경찰서','👮'],['소방서','🚒'],['문화원','🎭'],['체육관','🏟️'],['공원','🌳'],['중학교','🏫'],['성당','⛪'],['교회','⛪']];
+const QUIZ=[
+ {q:'횡단보도에서 건너기 전에 제일 먼저 할 일은?',o:['바로 뛴다','멈춰서 좌우를 살핀다','눈 감고 건넌다'],a:1,t:'멈추고 좌우를 살펴야 안전해요!'},
+ {q:'초록불이 깜빡일 때는?',o:['더 빨리 뛰어서 건넌다','새로 건너지 않고 기다린다','자전거로 쌩'],a:1,t:'깜빡이면 새로 건너지 말고 다음 신호를 기다려요.'},
+ {q:'자전거를 탈 때 꼭 써야 하는 것은?',o:['모자','안전모(헬멧)','장갑만'],a:1,t:'헬멧은 머리를 지켜줘요!'},
+ {q:'양구는 우리나라의 어디에 있을까?',o:['국토정중앙','땅끝마을','독도'],a:0,t:'양구는 국토정중앙이라 불러요!'},
+ {q:'길에서 길을 잃으면?',o:['아무나 따라간다','그 자리에서 가족에게 전화한다','먼 곳으로 간다'],a:1,t:'제자리에서 어른께 연락해요.'},
+ {q:'골목길에서 차가 올 수 있는 곳에서는?',o:['가운데로 걷는다','길 가장자리로 걷는다','뛰어다닌다'],a:1,t:'차가 올 수 있으니 가장자리로!'},
+ {q:'양구 펀치볼은 어떤 모양의 지형일까?',o:['화채 그릇 모양 분지','높은 탑','긴 터널'],a:0,t:'펀치볼은 화채 그릇처럼 둥근 분지예요.'}];
+const FRIENDS=['🐿️다람쥐','🦌고라니','🐦산새','🐕강아지','🐈길고양이','🦆청둥오리'];
+const MODES={walk:{v:6,cost:0,icon:'🚶'},run:{v:11,cost:5,icon:'🏃'},bike:{v:17,cost:3,icon:'🚴'}};
+const save=JSON.parse(localStorage.getItem('yg3d_save')||'{"stamps":[],"friends":[]}');
+const persist=()=>localStorage.setItem('yg3d_save',JSON.stringify(save));
+const S={mode:'walk',view:'first',coins:0,stars:0,stamina:100,busy:true,hint:true,mission:null,t0:0,dist:0,nextEv:250,missions:[]};
+const book=()=>{$('stampBook').innerHTML='<p><b>내 스탬프</b></p>'+save.stamps.filter(s=>!s.startsWith('real_')).map(s=>`<span>${s.split('|')[1]||'⭐'}</span>`).join('')+(save.stamps.length?'':'<span style="opacity:.3">아직 없어요</span>');};
+book();
+function toast(m,ms=2200){const t=$('toast');t.textContent=m;t.classList.remove('hidden');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.add('hidden'),ms);}
+function modal(h){S.busy=true;$('modalCard').innerHTML=h;$('modal').classList.remove('hidden');}
+function closeModal(){$('modal').classList.add('hidden');S.busy=false;}
+
+// ===== OSM 불러오기 =====
+const MIRRORS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+const bb=`(${BBOX.join(',')})`;
+const QUERY=`[out:json][timeout:60];(way["building"]${bb};way["highway"~"^(trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|pedestrian|footway|path|cycleway|track|steps)$"]${bb};way["waterway"~"^(river|stream|canal)$"]${bb};way["natural"="water"]${bb};way["leisure"~"^(park|pitch|playground|garden)$"]${bb};way["landuse"~"^(grass|meadow|forest|farmland|recreation_ground)$"]${bb};node["amenity"]["name"]${bb};node["tourism"]["name"]${bb};node["shop"]["name"]${bb};);out geom;`;
+async function loadOSM(setStatus){
+  try{const c=await caches.open('yg3d-v1');const r=await c.match('/osm');if(r){setStatus('저장된 지도를 불러오는 중...');return await r.json();}}catch(e){}
+  for(const url of MIRRORS){
+    try{
+      setStatus('양구읍 지도 내려받는 중... ('+new URL(url).hostname+')');
+      const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),70000);
+      const res=await fetch(url,{method:'POST',body:'data='+encodeURIComponent(QUERY),signal:ctl.signal});clearTimeout(to);
+      if(!res.ok)continue;const txt=await res.text();const data=JSON.parse(txt);
+      if(!data.elements||!data.elements.length)continue;
+      try{const c=await caches.open('yg3d-v1');await c.put('/osm',new Response(txt));}catch(e){}
+      return data;
+    }catch(e){console.warn(e);}
+  }
+  throw new Error('지도를 불러오지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.');
+}
+
+// ===== three 기본 =====
+const canvas=$('gl');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x9ad6ff);scene.fog=new THREE.Fog(0x9ad6ff,150,700);
+const camera=new THREE.PerspectiveCamera(70,1,0.1,2500);camera.rotation.order='YXZ';
+scene.add(new THREE.HemisphereLight(0xffffff,0x77aa66,1.0));
+const sun=new THREE.DirectionalLight(0xfff3d0,1.4);sun.position.set(200,300,100);scene.add(sun);
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+addEventListener('resize',resize);resize();
+
+// ===== 월드 구성 =====
+let colliders=[],grid=new Map(),roadVerts=[],named=[],world={minX:0,maxX:0,minZ:0,maxZ:0},miniBase=null;
+const CELL=40;
+function pip(x,z,p){let c=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const a=p[i],b=p[j];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;}
+function addCollider(pts){
+  let x0=1e9,x1=-1e9,z0=1e9,z1=-1e9;for(const p of pts){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);z0=Math.min(z0,p[1]);z1=Math.max(z1,p[1]);}
+  const c={pts,x0,x1,z0,z1};const id=colliders.push(c)-1;
+  for(let gx=Math.floor(x0/CELL);gx<=Math.floor(x1/CELL);gx++)for(let gz=Math.floor(z0/CELL);gz<=Math.floor(z1/CELL);gz++){const k=gx+','+gz;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(id);}
+}
+function blocked1(x,z){const l=grid.get(Math.floor(x/CELL)+','+Math.floor(z/CELL));if(!l)return false;for(const id of l){const c=colliders[id];if(x<c.x0||x>c.x1||z<c.z0||z>c.z1)continue;if(pip(x,z,c.pts))return true;}return false;}
+const R=0.7;
+function blocked(x,z){return blocked1(x,z)||blocked1(x+R,z)||blocked1(x-R,z)||blocked1(x,z+R)||blocked1(x,z-R);}
+
+const ROADW={trunk:11,primary:10,secondary:8.5,tertiary:7.5,unclassified:6,residential:6,service:4,living_street:5,pedestrian:5,footway:2.2,path:2,cycleway:2.5,track:3,steps:2};
+function colorOf(h){return h==='footway'||h==='path'||h==='steps'||h==='pedestrian'?[.86,.78,.66]:h==='cycleway'?[.8,.45,.45]:h==='track'?[.7,.62,.45]:[.34,.35,.38];}
+
+function buildWorld(data){
+  const bGeoms=[],gGeoms=[],ribPos=[],ribCol=[];
+  const addRibbon=(pts,w,y,c)=>{
+    const h=w/2;
+    for(let i=0;i<pts.length-1;i++){
+      const [ax,az]=pts[i],[bx,bz]=pts[i+1];let dx=bx-ax,dz=bz-az;const L=Math.hypot(dx,dz);if(L<0.01)continue;dx/=L;dz/=L;
+      const nx=-dz*h,nz=dx*h;
+      const q=[[ax+nx,az+nz],[ax-nx,az-nz],[bx-nx,bz-nz],[bx+nx,bz+nz]];
+      for(const k of [0,1,2,0,2,3]){ribPos.push(q[k][0],y,q[k][1]);ribCol.push(c[0],c[1],c[2]);}
+    }
+    for(const [x,z] of pts){for(let k=0;k<6;k++){const a0=k/6*Math.PI*2,a1=(k+1)/6*Math.PI*2;
+      ribPos.push(x,y,z, x+Math.cos(a0)*h,y,z+Math.sin(a0)*h, x+Math.cos(a1)*h,y,z+Math.sin(a1)*h);for(let m=0;m<3;m++)ribCol.push(c[0],c[1],c[2]);}}
+  };
+  const paint=(g,c)=>{const n=g.attributes.position.count,a=new Float32Array(n*3);for(let i=0;i<n;i++){a[i*3]=c[0];a[i*3+1]=c[1];a[i*3+2]=c[2];}g.setAttribute('color',new THREE.BufferAttribute(a,3));if(!g.attributes.uv)g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(n*2),2));return g;};
+  const PAL=[[.98,.80,.62],[.95,.66,.60],[.72,.86,.95],[.80,.92,.72],[.97,.93,.65],[.86,.76,.93],[.93,.93,.90]];
+  const flatShape=(pts,y,c)=>{const sh=new THREE.Shape(pts.map(p=>new THREE.Vector2(p[0],-p[1])));const g=new THREE.ShapeGeometry(sh);g.rotateX(-Math.PI/2);g.translate(0,y,0);gGeoms.push(paint(g,c));};
+  const mark=p=>{for(const q of p){world.minX=Math.min(world.minX,q[0]);world.maxX=Math.max(world.maxX,q[0]);world.minZ=Math.min(world.minZ,q[1]);world.maxZ=Math.max(world.maxZ,q[1]);}};
+  const hasRoadLike=[];
+  for(const e of data.elements){
+    const t=e.tags||{};
+    if(e.type==='node'){if(t.name){const [x,z]=proj(e.lat,e.lon);named.push({name:t.name,x,z,lat:e.lat,lon:e.lon,h:6,tags:t});}continue;}
+    if(!e.geometry||e.geometry.length<2)continue;
+    const pts=e.geometry.map(g=>proj(g.lat,g.lon));mark(pts);
+    if(t.building){
+      const p=pts.slice();if(p.length>1&&p[0][0]===p[p.length-1][0]&&p[0][1]===p[p.length-1][1])p.pop();if(p.length<3)continue;
+      let ar=0;for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length];ar+=a[0]*b[1]-b[0]*a[1];}ar=Math.abs(ar)/2;
+      let h=parseFloat(t.height)||(parseFloat(t['building:levels'])*3.2)||(ar>900?14:ar>300?9:5+rnd(e.id)*4);
+      const sh=new THREE.Shape(p.map(q=>new THREE.Vector2(q[0],-q[1])));
+      let g=new THREE.ExtrudeGeometry(sh,{depth:h,bevelEnabled:false});g.rotateX(-Math.PI/2);
+      g.deleteAttribute("uv");
+      bGeoms.push(paint(g,PAL[Math.floor(rnd(e.id+1)*PAL.length)]));addCollider(p);
+      if(t.name){let cx=0,cz=0;for(const q of p){cx+=q[0];cz+=q[1];}const ll=unproj(cx/p.length,cz/p.length);named.push({name:t.name,x:cx/p.length,z:cz/p.length,lat:ll[0],lon:ll[1],h:h,tags:t});}
+    } else if(t.highway){
+      const w=ROADW[t.highway]||4,big=w>=6;addRibbon(pts,w,big?0.06:0.09,colorOf(t.highway));
+      for(const q of pts)roadVerts.push(q);
+    } else if(t.waterway){addRibbon(pts,t.waterway==='river'?18:5,0.04,[.25,.55,.85]);
+    } else if(t.natural==='water'){const p=pts.slice();if(p.length>=4){flatShape(p,0.03,[.25,.55,.85]);addCollider(p);}}
+    else if(t.leisure||t.landuse){const p=pts.slice();if(p.length>=4){const forest=t.landuse==='forest';flatShape(p,0.015,forest?[.35,.6,.35]:t.landuse==='farmland'?[.82,.8,.5]:[.55,.82,.5]);
+      if(t.name){let cx=0,cz=0;for(const q of p){cx+=q[0];cz+=q[1];}const ll=unproj(cx/p.length,cz/p.length);named.push({name:t.name,x:cx/p.length,z:cz/p.length,lat:ll[0],lon:ll[1],h:3,tags:t});}}}
+  }
+  // 지면
+  const gr=new THREE.Mesh(new THREE.PlaneGeometry(9000,9000).rotateX(-Math.PI/2),new THREE.MeshLambertMaterial({color:0x8ccf7a}));scene.add(gr);
+  if(gGeoms.length){const m=new THREE.Mesh(mergeGeometries(gGeoms,false),new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));scene.add(m);}
+  if(ribPos.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(ribPos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(ribCol,3));g.computeVertexNormals();
+    // 위를 향하게 노멀 고정
+    const n=new Float32Array(ribPos.length);for(let i=1;i<n.length;i+=3)n[i]=1;g.setAttribute('normal',new THREE.BufferAttribute(n,3));
+    scene.add(new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2})));}
+  if(bGeoms.length)scene.add(new THREE.Mesh(mergeGeometries(bGeoms,false),new THREE.MeshLambertMaterial({vertexColors:true})));
+  // 먼 산
+  for(let i=0;i<18;i++){const a=i/18*Math.PI*2,r=2600+rnd(i)*500,h=500+rnd(i+9)*500;const m=new THREE.Mesh(new THREE.ConeGeometry(500+rnd(i+3)*300,h,6),new THREE.MeshLambertMaterial({color:i%2?0x5f9b6e:0x4f8a66,fog:true}));m.position.set(Math.cos(a)*r,h/2-20,Math.sin(a)*r);scene.add(m);}
+  // 간판 스프라이트
+  const seen=new Set();
+  for(const n of named.slice(0,150)){if(seen.has(n.name))continue;seen.add(n.name);
+    const c=document.createElement('canvas');c.width=512;c.height=128;const g=c.getContext('2d');g.fillStyle='#ffffffee';g.beginPath();g.roundRect(4,16,504,96,36);g.fill();g.fillStyle='#222';g.font='bold 52px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(n.name.length>12?n.name.slice(0,12)+'…':n.name,256,66);
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthWrite:false,fog:false}));sp.scale.set(16,4,1);sp.position.set(n.x,(n.h||6)+4,n.z);scene.add(sp);}
+  buildMini();
+}
+
+// ===== 미니맵 =====
+function buildMini(){
+  const sc=0.4,W=Math.ceil((world.maxX-world.minX)*sc)+20,H=Math.ceil((world.maxZ-world.minZ)*sc)+20;
+  miniBase={c:document.createElement('canvas'),sc};miniBase.c.width=W;miniBase.c.height=H;const g=miniBase.c.getContext('2d');
+  g.fillStyle='#bfe3a8';g.fillRect(0,0,W,H);
+  g.fillStyle='#c9c9c9';for(const c of colliders){g.beginPath();c.pts.forEach((p,i)=>{const X=(p[0]-world.minX)*sc+10,Y=(p[1]-world.minZ)*sc+10;i?g.lineTo(X,Y):g.moveTo(X,Y);});g.fill();}
+  miniBase.draw=(pts,w,col)=>{g.strokeStyle=col;g.lineWidth=w;g.lineCap='round';g.beginPath();pts.forEach((p,i)=>{const X=(p[0]-world.minX)*sc+10,Y=(p[1]-world.minZ)*sc+10;i?g.lineTo(X,Y):g.moveTo(X,Y);});g.stroke();};
+}
+function drawRoadsMini(data){
+  for(const e of data.elements){const t=e.tags||{};if(!e.geometry)continue;
+    if(t.highway){miniBase.draw(e.geometry.map(g=>proj(g.lat,g.lon)),Math.max(1.5,(ROADW[t.highway]||4)*miniBase.sc*1.2),'#fff');}
+    else if(t.waterway){miniBase.draw(e.geometry.map(g=>proj(g.lat,g.lon)),5,'#5aa7e8');}}
+}
+const miniEl=$('mini'),mg=miniEl.getContext('2d');
+function renderMini(){
+  if(!miniBase||miniEl.classList.contains('hidden'))return;
+  const W=miniEl.width,sc=miniBase.sc,rad=W/2/sc;mg.fillStyle='#234';mg.fillRect(0,0,W,W);
+  mg.save();mg.translate(W/2,W/2);mg.rotate(yaw);mg.translate(-W/2,-W/2); // 보는 방향이 위쪽
+  const sx=(P.x-world.minX)*sc+10-W/2,sy=(P.z-world.minZ)*sc+10-W/2;
+  mg.drawImage(miniBase.c,-sx,-sy);
+  if(S.mission){const tx=(S.mission.x-P.x)*sc+W/2,ty=(S.mission.z-P.z)*sc+W/2;mg.fillStyle='#ff3b30';mg.beginPath();mg.arc(Math.max(8,Math.min(W-8,tx)),Math.max(8,Math.min(W-8,ty)),8,0,7);mg.fill();mg.strokeStyle='#fff';mg.lineWidth=2;mg.stroke();}
+  mg.restore();
+  mg.fillStyle='#1e6bff';mg.strokeStyle='#fff';mg.lineWidth=3;mg.beginPath();mg.moveTo(W/2,W/2-14);mg.lineTo(W/2+10,W/2+10);mg.lineTo(W/2-10,W/2+10);mg.closePath();mg.fill();mg.stroke();
+}
+
+// ===== 캐릭터 =====
+const player=new THREE.Group();scene.add(player);
+const M=(c)=>new THREE.MeshLambertMaterial({color:c});
+const body=new THREE.Mesh(new THREE.BoxGeometry(.5,.7,.3),M(0xff8a3d));body.position.y=1.0;
+const head=new THREE.Mesh(new THREE.SphereGeometry(.23,16,12),M(0xffd9b0));head.position.y=1.58;
+const cap=new THREE.Mesh(new THREE.SphereGeometry(.25,16,8,0,Math.PI*2,0,Math.PI/2),M(0x2f6bff));cap.position.y=1.62;
+const limb=(w,h,d,c,x,y)=>{const g=new THREE.BoxGeometry(w,h,d);g.translate(0,-h/2,0);const m=new THREE.Mesh(g,M(c));m.position.set(x,y,0);return m;};
+const legL=limb(.18,.65,.2,0x3a4a7a,-.13,.68),legR=limb(.18,.65,.2,0x3a4a7a,.13,.68),armL=limb(.14,.6,.16,0xffd9b0,-.34,1.33),armR=limb(.14,.6,.16,0xffd9b0,.34,1.33);
+const bike=new THREE.Group();
+for(const z of[-.6,.6]){const w=new THREE.Mesh(new THREE.TorusGeometry(.36,.05,8,20),M(0x222222));w.rotation.y=Math.PI/2;w.position.set(0,.38,z);bike.add(w);}
+const fr=new THREE.Mesh(new THREE.BoxGeometry(.06,.06,1.2),M(0xe03a3a));fr.position.y=.55;bike.add(fr);bike.visible=false;
+player.add(body,head,cap,legL,legR,armL,armR,bike);
+const P={x:0,z:0},vel={x:0,z:0};let yaw=0,pitch=0.1,faceY=0,phase=0,speedNow=0,bobT=0;
+
+// ===== 입력 =====
+const joy={x:0,y:0},keys={};
+const joyEl=$('joy'),stick=$('stick');let joyId=null;
+function joyMove(e){const r=joyEl.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;let dx=e.clientX-cx,dy=e.clientY-cy;const m=Math.min(1,Math.hypot(dx,dy)/(r.width/2-8)),a=Math.atan2(dy,dx);
+  dx=Math.cos(a)*m;dy=Math.sin(a)*m;joy.x=m<.08?0:dx;joy.y=m<.08?0:-dy;stick.style.transform=`translate(${dx*42}px,${dy*42}px)`;}
+joyEl.addEventListener('pointerdown',e=>{joyId=e.pointerId;joyEl.setPointerCapture(joyId);joyMove(e);});
+joyEl.addEventListener('pointermove',e=>{if(e.pointerId===joyId)joyMove(e);});
+const joyEnd=e=>{if(e.pointerId===joyId){joyId=null;joy.x=joy.y=0;stick.style.transform='';}};
+joyEl.addEventListener('pointerup',joyEnd);joyEl.addEventListener('pointercancel',joyEnd);
+let lookId=null,lx=0,ly=0;
+canvas.addEventListener('pointerdown',e=>{lookId=e.pointerId;lx=e.clientX;ly=e.clientY;canvas.setPointerCapture(lookId);});
+canvas.addEventListener('pointermove',e=>{if(e.pointerId!==lookId)return;yaw-=(e.clientX-lx)*0.006;pitch=Math.max(-.5,Math.min(.9,pitch+(e.clientY-ly)*0.004*(S.view==='first'?-1:1)));lx=e.clientX;ly=e.clientY;});
+const lookEnd=e=>{if(e.pointerId===lookId)lookId=null;};canvas.addEventListener('pointerup',lookEnd);canvas.addEventListener('pointercancel',lookEnd);
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;});addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false;});
+function inputVec(){let x=joy.x,y=joy.y;
+  if(keys['w']||keys['arrowup'])y+=1;if(keys['s']||keys['arrowdown'])y-=1;if(keys['d']||keys['arrowright'])x+=1;if(keys['a']||keys['arrowleft'])x-=1;
+  if(keys['q'])yaw+=0.03;if(keys['e'])yaw-=0.03;const m=Math.hypot(x,y);return m>1?[x/m,y/m]:[x,y];}
+
+// ===== UI 버튼 =====
+const setMode=m=>{S.mode=m;$('bMode').textContent=MODES[m].icon;bike.visible=m==='bike';};
+$('bMode').onclick=()=>{const o=['walk','run','bike'],n=o[(o.indexOf(S.mode)+1)%3];if(n!=='walk'&&S.stamina<10){toast('체력이 부족해요');setMode('walk');return;}setMode(n);toast({walk:'🚶 걷기',run:'🏃 뛰기 (체력 소모)',bike:'🚴 자전거 (빠름!)'}[n]);};
+$('bView').onclick=()=>{S.view=S.view==='first'?'third':'first';$('bView').textContent=S.view==='first'?'👀':'🧒';};
+$('bMap').onclick=()=>{miniEl.classList.toggle('hidden');$('bMap').classList.toggle('on');};
+$('bHint').onclick=()=>{S.hint=!S.hint;$('bHint').classList.toggle('on',S.hint);$('arrowWrap').classList.toggle('hidden',!S.hint||!S.mission);toast(S.hint?'🧭 힌트 켬':'🧭 힌트 끔 (도착하면 보너스 2배!)');};
+$('bReal').onclick=()=>{
+  if(!S.mission){toast('먼저 미션을 골라요');return;}if(!navigator.geolocation){toast('GPS를 쓸 수 없어요');return;}toast('📡 내 위치 확인 중...');
+  navigator.geolocation.getCurrentPosition(p=>{const d=Math.round(hav(p.coords.latitude,p.coords.longitude,S.mission.lat,S.mission.lon));
+    if(d<=80){const k='real_'+S.mission.name;if(!save.stamps.includes(k)){save.stamps.push(k);persist();}S.coins+=200;modal(`<h2>🏅 진짜 탐험 성공!</h2><p>목적지에서 ${d}m! 황금 스탬프와 🪙 200을 받았어요. 정말 대단해요!</p><button id="ok">야호!</button>`);$('ok').onclick=closeModal;}
+    else toast(`아직 ${d>1000?(d/1000).toFixed(1)+'km':d+'m'} 떨어져 있어요. 80m 안에서 인증!`,3500);},()=>toast('위치 권한을 허용해 주세요'),{enableHighAccuracy:true,timeout:15000});};
+function hav(a,b,c,d){const t=Math.PI/180,x=Math.sin((c-a)*t/2)**2+Math.cos(a*t)*Math.cos(c*t)*Math.sin((d-b)*t/2)**2;return 12742000*Math.asin(Math.sqrt(x));}
+
+// ===== 미션 / 이벤트 =====
+const beacon=new THREE.Group();
+{const c=new THREE.Mesh(new THREE.CylinderGeometry(3,3,120,16,1,true),new THREE.MeshBasicMaterial({color:0xffd23f,transparent:true,opacity:.35,side:THREE.DoubleSide,fog:false}));c.position.y=60;beacon.add(c);
+ const r=new THREE.Mesh(new THREE.RingGeometry(10,13,32).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xff6b3d,transparent:true,opacity:.7,side:THREE.DoubleSide,fog:false}));r.position.y=.3;beacon.add(r);beacon.visible=false;scene.add(beacon);}
+function buildMissions(){
+  const used=new Set();S.missions=[];
+  for(const [k,icon] of KEYS){const f=named.find(n=>n.name.includes(k)&&!used.has(n.name));if(f){used.add(f.name);S.missions.push({...f,icon,title:f.name+' 찾기'});}}
+  if(S.missions.length<4)for(const f of named){if(used.has(f.name))continue;used.add(f.name);S.missions.push({...f,icon:'📍',title:f.name+' 찾기'});if(S.missions.length>=6)break;}
+}
+function pickMission(){
+  S.busy=true;beacon.visible=false;S.mission=null;$('arrowWrap').classList.add('hidden');
+  modal(`<h2>🎯 오늘의 미션을 골라요</h2>`+S.missions.map((m,i)=>{const d=Math.round(Math.hypot(m.x-P.x,m.z-P.z));return `<button data-i="${i}">${m.icon} ${m.title} ${save.stamps.includes(m.name+'|'+m.icon)?'✅':''}<br><small>직선거리 약 ${d>1000?(d/1000).toFixed(1)+'km':d+'m'}</small></button>`;}).join('')+`<p class="note">노란 빛기둥이 목적지예요. 🧭 화살표나 🗺 지도를 보며 찾아가요!</p>`);
+  $('modalCard').querySelectorAll('button').forEach(b=>b.onclick=()=>{S.mission=S.missions[+b.dataset.i];S.t0=performance.now();beacon.position.set(S.mission.x,0,S.mission.z);beacon.visible=true;
+    $('mission').innerHTML=`${S.mission.icon} ${S.mission.title}<small>빛기둥을 찾아 걸어가요!</small>`;$('arrowWrap').classList.toggle('hidden',!S.hint);closeModal();toast('출발! 조이스틱으로 이동해요');});
+}
+function arrive(){
+  const m=S.mission,sec=Math.floor((performance.now()-S.t0)/1000),stars=sec<150?3:sec<300?2:1,mult=S.hint?1:2;
+  S.stars+=stars;S.coins+=30*stars*mult;const key=m.name+'|'+m.icon;if(!save.stamps.includes(key))save.stamps.push(key);persist();S.mission=null;beacon.visible=false;$('arrowWrap').classList.add('hidden');
+  modal(`<h2>🎉 미션 성공!</h2><p style="font-size:44px;margin:0">${m.icon} ${'⭐'.repeat(stars)}</p><p><b>${m.title}</b> 완료!<br>${sec}초 · 🪙 +${30*stars*mult}${mult>1?' (힌트 없이 도착 2배!)':''}</p><p>🏠 이 길을 가족과 직접 걸어보고, 현장에서 <b>📍</b>을 눌러 진짜 스탬프를 받아요! (꼭 어른과 함께)</p><button id="nx">다음 미션 고르기</button>`);
+  $('nx').onclick=()=>{closeModal();pickMission();};
+}
+function randomEvent(){
+  S.nextEv=S.dist+200+Math.random()*200;const r=Math.random();
+  if(r<.45){const q=QUIZ[Math.floor(Math.random()*QUIZ.length)];modal(`<h2>❓ 돌발 퀴즈!</h2><p>${q.q}</p>`+q.o.map((o,i)=>`<button data-i="${i}">${o}</button>`).join(''));
+    $('modalCard').querySelectorAll('button').forEach(b=>b.onclick=()=>{const ok=+b.dataset.i===q.a;if(ok)S.coins+=20;$('modalCard').innerHTML=`<h2>${ok?'⭕ 정답! 🪙+20':'❌ 아쉬워요'}</h2><p>${q.t}</p><button id="ok">계속 가기</button>`;$('ok').onclick=closeModal;});}
+  else if(r<.65){const c=15+Math.floor(Math.random()*30);S.coins+=c;modal(`<h2>🎁 행운 상자 발견!</h2><p>🪙 ${c}개를 얻었어요!</p><button id="ok">좋아!</button>`);$('ok').onclick=closeModal;}
+  else if(r<.82){S.stamina=100;modal(`<h2>🍡 간식 시간!</h2><p>동네 어르신이 간식을 나눠주셨어요. 💪 체력 가득!</p><button id="ok">감사합니다!</button>`);$('ok').onclick=closeModal;}
+  else{const f=FRIENDS[Math.floor(Math.random()*FRIENDS.length)],nw=!save.friends.includes(f);if(nw){save.friends.push(f);persist();}modal(`<h2>🐾 동네 친구를 만났어요!</h2><p style="font-size:30px">${f}</p><p>${nw?'새 친구 카드 획득!':'이미 만난 친구예요.'} (${save.friends.length}/${FRIENDS.length})</p><button id="ok">인사하기</button>`);$('ok').onclick=closeModal;}
+}
+
+// ===== 코인 =====
+const coinGroup=new THREE.Group();scene.add(coinGroup);
+function spawnCoins(){
+  const geo=new THREE.CylinderGeometry(.6,.6,.15,16).rotateX(Math.PI/2),mat=new THREE.MeshLambertMaterial({color:0xffc400,emissive:0x664400});
+  for(let i=0;i<160&&roadVerts.length;i++){const v=roadVerts[Math.floor(Math.random()*roadVerts.length)];const m=new THREE.Mesh(geo,mat);m.position.set(v[0]+(Math.random()-.5)*2,1.2,v[1]+(Math.random()-.5)*2);coinGroup.add(m);}
+}
+
+// ===== 메인 루프 =====
+let last=performance.now(),running=false;
+function loop(now){
+  requestAnimationFrame(loop);const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(!running)return;
+  const [ix,iy]=S.busy?[0,0]:inputVec();const mode=MODES[S.mode],mag=Math.min(1,Math.hypot(ix,iy));
+  const fx=-Math.sin(yaw),fz=-Math.cos(yaw),rx=Math.cos(yaw),rz=-Math.sin(yaw);
+  const tvx=(fx*iy+rx*ix)*mode.v,tvz=(fz*iy+rz*ix)*mode.v,k=1-Math.pow(.0005,dt); // 가속/감속 부드럽게
+  vel.x+=(tvx-vel.x)*k;vel.z+=(tvz-vel.z)*k;
+  let nx=P.x+vel.x*dt,nz=P.z+vel.z*dt;
+  if(!blocked(nx,nz)){P.x=nx;P.z=nz;}else if(!blocked(nx,P.z)){P.x=nx;vel.z*=.3;}else if(!blocked(P.x,nz)){P.z=nz;vel.x*=.3;}else{vel.x*=.2;vel.z*=.2;}
+  const sp=Math.hypot(vel.x,vel.z);speedNow=sp;S.dist+=sp*dt;
+  if(S.mode!=='walk'&&mag>.1){S.stamina=Math.max(0,S.stamina-mode.cost*dt*mag);if(S.stamina<=0){setMode('walk');toast('😮‍💨 숨이 차요! 걸으면서 쉬어요');}}
+  else S.stamina=Math.min(100,S.stamina+(sp<.5?8:3)*dt);
+  // 캐릭터
+  player.position.set(P.x,S.mode==='bike'?.05:0,P.z);
+  if(sp>.4)faceY=Math.atan2(-vel.x,-vel.z);
+  let d=faceY-player.rotation.y;d=Math.atan2(Math.sin(d),Math.cos(d));player.rotation.y+=d*Math.min(1,dt*12);
+  phase+=sp*dt*(S.mode==='bike'?1.2:1.6);const A=Math.min(1,sp/4)*(S.mode==='run'?.9:.6);
+  legL.rotation.x=Math.sin(phase*2)*A;legR.rotation.x=-Math.sin(phase*2)*A;armL.rotation.x=-Math.sin(phase*2)*A*(S.mode==='bike'?.1:1);armR.rotation.x=Math.sin(phase*2)*A*(S.mode==='bike'?.1:1);
+  body.position.y=1.0+(S.mode==='bike'?.2:0)+Math.abs(Math.sin(phase*2))*.05*(sp>.4?1:0);legL.position.y=legR.position.y=.68+(S.mode==='bike'?.2:0);
+  player.visible=S.view==='third';
+  // 카메라
+  const targetFov=70+Math.min(14,sp*0.9);camera.fov+=(targetFov-camera.fov)*.1;camera.updateProjectionMatrix();
+  if(S.view==='first'){bobT+=sp*dt*(S.mode==='bike'?.8:1.4);const bob=Math.sin(bobT*2)*Math.min(.06,sp*.01);
+    camera.position.set(P.x,(S.mode==='bike'?1.5:1.55)+bob,P.z);camera.rotation.set(pitch,yaw,0);}
+  else{const back=6.5,tx=P.x+Math.sin(yaw)*back,tz=P.z+Math.cos(yaw)*back,ty=3+pitch*5+1;
+    camera.position.x+=(tx-camera.position.x)*Math.min(1,dt*8);camera.position.y+=(ty-camera.position.y)*Math.min(1,dt*8);camera.position.z+=(tz-camera.position.z)*Math.min(1,dt*8);
+    camera.lookAt(P.x,1.4,P.z);}
+  // 코인
+  for(let i=coinGroup.children.length-1;i>=0;i--){const c=coinGroup.children[i];c.rotation.y+=dt*3;if(Math.abs(c.position.x-P.x)<3&&Math.abs(c.position.z-P.z)<3&&Math.hypot(c.position.x-P.x,c.position.z-P.z)<2.2){coinGroup.remove(c);S.coins+=5;}}
+  // 미션
+  if(S.mission&&!S.busy){const dx=S.mission.x-P.x,dz=S.mission.z-P.z,dist=Math.hypot(dx,dz);
+    const rel=(Math.atan2(dx,-dz)*180/Math.PI)-(-yaw*180/Math.PI);$('arrow').style.transform=`rotate(${rel}deg)`;$('dist').textContent=`남은 거리 ${dist>1000?(dist/1000).toFixed(1)+'km':Math.round(dist)+'m'}`;
+    if(dist<(S.mission.h>10?28:22))arrive();}
+  beacon.children[1].scale.setScalar(1+Math.sin(now/300)*.12);
+  if(!S.busy&&S.dist>S.nextEv)randomEvent();
+  // HUD
+  $('coins').textContent='🪙 '+S.coins;$('stars').textContent='⭐ '+S.stars;$('bar').firstChild.style.width=S.stamina+'%';
+  if(S.t0&&S.mission){const s=Math.floor((now-S.t0)/1000);$('timer').textContent=`⏱ ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;}
+  renderMini();renderer.render(scene,camera);
+}
+requestAnimationFrame(loop);
+
+// ===== 시작 =====
+$('startBtn').onclick=async()=>{
+  const st=$('status'),btn=$('startBtn');btn.disabled=true;
+  try{
+    const data=await loadOSM(m=>st.textContent=m);st.textContent='동네를 만드는 중...';await new Promise(r=>setTimeout(r,30));
+    buildWorld(data);drawRoadsMini(data);buildMissions();
+    const home=named.find(n=>n.name.includes('군청'))||named[0]||{x:0,z:0};
+    let best=[home.x,home.z],bd=1e12;for(const v of roadVerts){const d=Math.hypot(v[0]-home.x,v[1]-home.z);if(d<bd&&!blocked(v[0],v[1])){bd=d;best=v;}}
+    P.x=best[0];P.z=best[1];camera.position.set(P.x,1.55,P.z);spawnCoins();
+    $('start').classList.add('hidden');['hud','joy','side','mini'].forEach(i=>$(i).classList.remove('hidden'));
+    running=true;pickMission();
+  }catch(e){st.textContent='⚠️ '+e.message;console.error(e);btn.disabled=false;}
+};
+</script>
+</body>
+</html>
